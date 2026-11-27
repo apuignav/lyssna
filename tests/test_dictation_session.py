@@ -91,6 +91,7 @@ def make():
             "recorder": recorder or FakeRecorder(),
             "pipeline": pipeline or FakePipeline(),
             "pasted": [],
+            "submitted": [],
             "watcher": FakeWatcher(),
             "timers": Timers(),
             "states": [],
@@ -100,8 +101,10 @@ def make():
             "failed": [],
         }
 
-        def inserter(text):
+        def inserter(text, submit=False):
             parts["pasted"].append(text)
+            if submit:
+                parts["submitted"].append(text)
             if isinstance(outcome, Exception):
                 raise outcome
             return outcome
@@ -259,6 +262,25 @@ def test_no_text_field_leaves_a_copied_notice(make):
     assert p["watcher"].watched == []
     p["timers"].fire()
     assert s.state == "idle"
+
+
+def test_stop_with_submit_asks_the_inserter_for_return(make):
+    p = make()
+    s = p["session"]
+    s.start()
+    s.stop(submit=True)
+    settle(s)
+    assert p["pasted"] == ["Hello there."] and p["submitted"] == ["Hello there."]
+    assert s.state == "idle"
+
+
+def test_a_plain_stop_does_not_submit(make):
+    p = make()
+    s = p["session"]
+    s.start()
+    s.stop()
+    settle(s)
+    assert p["pasted"] == ["Hello there."] and p["submitted"] == []
 
 
 def test_auto_learn_off_does_not_watch(make):

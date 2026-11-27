@@ -33,6 +33,7 @@ from . import capture, clipboard, hotkeys
 log = logging.getLogger("lyssna.win.insert")
 
 KEY_V = 0x56  # the V key's virtual-key code
+KEY_RETURN = 0x0D
 
 TARGET_TIMEOUT = 0.5  # seconds the text-field question may take before we paste anyway
 _ANCESTOR_LEVELS = 2  # how far up from the focused element a text field may sit (a caret inside an editor)
@@ -143,3 +144,9 @@ def paste() -> None:
     the Windows key are still down right after the dictation key)."""
     capture._wait_for_modifiers_release()
     capture.send_key(KEY_V, hotkeys.CTRL)
+
+
+def submit() -> None:
+    """Press Return in the front app, to send what was just pasted. Nothing asks for it on
+    this system yet; it keeps the twin's names the same as the Mac's."""
+    capture.send_key(KEY_RETURN)

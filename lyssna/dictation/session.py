@@ -181,11 +181,12 @@ class DictationSession:
         """Hands-free: keep recording after the key is let go."""
         self._from(("recording",), state="locked")
 
-    def stop(self) -> None:
-        """Finish recording and process the audio."""
+    def stop(self, submit: bool = False) -> None:
+        """Finish recording and process the audio. With submit, Return is pressed after the
+        text is pasted (not when it was only copied)."""
         epoch = self._from(_RECORDING, state="working")
         if epoch is not None:
-            self._jobs.put(lambda: self._stopped(epoch))
+            self._jobs.put(lambda: self._stopped(epoch, submit))
 
     def cancel(self, quiet: bool = False) -> None:
         """Drop the recording. Quietly (a tap, a shortcut) it just ends; otherwise a notice
@@ -303,9 +304,9 @@ class DictationSession:
         except Exception:
             log.exception("pipeline warm-up failed")
 
-    def _stopped(self, epoch: int) -> None:
+    def _stopped(self, epoch: int, submit: bool = False) -> None:
         samples = self.recorder.stop()
-        self._finish(samples, epoch, mic_stopped=getattr(self.recorder, "ended_by", None) == "device")
+        self._finish(samples, epoch, mic_stopped=getattr(self.recorder, "ended_by", None) == "device", submit=submit)
 
     def _level(self, level: float) -> None:
         self._from(_RECORDING, level=level, seconds=self.recorder.seconds())
@@ -325,9 +326,11 @@ class DictationSession:
             return
         self._finish(samples, epoch)
 
-    def _finish(self, samples: np.ndarray, epoch: int, retry: _Retry | None = None, mic_stopped: bool = False) -> None:
+    def _finish(self, samples: np.ndarray, epoch: int, retry: _Retry | None = None, mic_stopped: bool = False,
+                submit: bool = False) -> None:
         """`mic_stopped`: the microphone ended the recording by itself, so a recording with
-        nothing usable is the microphone's fault and gets a notice, not silence."""
+        nothing usable is the microphone's fault and gets a notice, not silence. `submit`: press
+        Return after the paste."""
         if epoch != self._epoch:
             return  # the recording already ended another way (an error notice)
         seconds = len(samples) / recorder_mod.TARGET_RATE
@@ -366,7 +369,7 @@ class DictationSession:
             self._set_if(epoch, state="idle")
             return
         try:
-            outcome = self.inserter(result.text)
+            outcome = self.inserter(result.text, submit=True) if submit else self.inserter(result.text)
         except Exception as e:
             log.warning("paste failed: %s", type(e).__name__)
             self._notice(FAILED)

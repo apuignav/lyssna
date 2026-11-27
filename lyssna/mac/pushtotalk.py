@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 
 from .. import host
 from ..dictation import hotkey
-from ..dictation.hotkey import ESCAPE, OTHER, SPACE, TAP_SECONDS
+from ..dictation.hotkey import ESCAPE, OTHER, RETURN, SPACE, TAP_SECONDS
 
 # Key codes (kVK_*), from HIToolbox Events.h.
 FN = 63
@@ -30,10 +30,12 @@ RIGHT_COMMAND = 54
 RIGHT_CONTROL = 62
 SPACE_KEY = 49
 ESCAPE_KEY = 53
+RETURN_KEY = 36
+ENTER_KEY = 76  # the keypad Enter; fn+Return can arrive as this
 
 # The dictation keys this system offers, by their config name ([dictation] hotkey).
 TRIGGERS = {"fn": FN, "right_option": RIGHT_OPTION, "right_command": RIGHT_COMMAND, "right_control": RIGHT_CONTROL}
-_KEY_NAMES = {SPACE_KEY: SPACE, ESCAPE_KEY: ESCAPE}
+_KEY_NAMES = {SPACE_KEY: SPACE, ESCAPE_KEY: ESCAPE, RETURN_KEY: RETURN, ENTER_KEY: RETURN}
 
 # CGEventFlags: the generic modifier bits, and the device bits that tell left from right.
 FLAG_SHIFT = 0x00020000
@@ -78,7 +80,7 @@ class PushToTalk(hotkey.PushToTalk):
         trigger: str = "fn",
         hands_free: str = SPACE,
         on_start: Callable[[], bool | None] = _noop,
-        on_stop: Callable[[], None] = _noop,
+        on_stop: Callable[..., None] = _noop,
         on_lock: Callable[[], None] = _noop,
         on_cancel: Callable[[bool], None] = _noop,
         tap_seconds: float = TAP_SECONDS,

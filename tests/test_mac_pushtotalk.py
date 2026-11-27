@@ -34,7 +34,7 @@ def make(trigger="fn", refuse=False, double_tap=False):
     ptt = PushToTalk(
         trigger=trigger,
         on_start=start,
-        on_stop=lambda: calls.append("stop"),
+        on_stop=lambda submit=False: calls.append("stop submit" if submit else "stop"),
         on_lock=lambda: calls.append("lock"),
         on_cancel=lambda quiet: calls.append("cancel quiet" if quiet else "cancel"),
         double_tap=double_tap,
@@ -256,3 +256,33 @@ def test_double_tap_can_be_turned_on_in_the_config():
     noop = lambda *a: None  # noqa: E731
     ptt = pushtotalk.attach(Tap(), {"dictation": {"hotkey": "fn", "double_tap": True}}, noop, noop, noop, noop)
     assert ptt.double_tap is True
+
+
+@pytest.mark.parametrize("keycode", [36, 76])  # Return and the keypad Enter (fn+Return can arrive as 76)
+def test_return_while_holding_stops_with_submit_and_is_swallowed(keycode):
+    ptt, calls = make()
+    fn_down(ptt, 0.0)
+    assert ptt.key_down(keycode, 0.5) is True
+    assert ptt.key_down(keycode, 0.6) is True  # auto-repeat
+    assert ptt.key_up(keycode, 0.7) is True
+    fn_up(ptt, 1.0)
+    assert calls == ["start", "stop submit"] and ptt.state == "idle"
+
+
+@pytest.mark.parametrize("keycode", [36, 76])
+def test_return_while_locked_stops_with_submit_and_is_swallowed(keycode):
+    ptt, calls = make()
+    fn_down(ptt, 0.0)
+    ptt.key_down(SPACE_KEY, 0.5)
+    ptt.key_up(SPACE_KEY, 0.6)
+    fn_up(ptt, 0.7)
+    assert ptt.key_down(keycode, 2.0) is True
+    assert ptt.key_up(keycode, 2.1) is True
+    assert calls == ["start", "lock", "stop submit"]
+
+
+def test_letting_go_of_fn_still_stops_without_submit():
+    ptt, calls = make()
+    fn_down(ptt, 0.0)
+    fn_up(ptt, 1.0)
+    assert calls == ["start", "stop"]

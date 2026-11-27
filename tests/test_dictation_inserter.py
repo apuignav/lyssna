@@ -37,6 +37,9 @@ class FakeTwin:
     def paste(self):
         self.calls.append("paste")
 
+    def submit(self):
+        self.calls.append("submit")
+
 
 @pytest.fixture
 def twin():
@@ -85,3 +88,25 @@ def test_the_system_twin_is_looked_up_at_paste_time(monkeypatch, twin):
     monkeypatch.setattr(host, "insert", twin, raising=False)
     assert inserter.paste("hi") == "pasted"
     assert "paste" in twin.calls
+
+
+def test_submit_presses_return_after_the_paste_and_a_short_wait(twin):
+    waits = []
+    inserter = Inserter(system=twin, later=lambda delay, fn: None,
+                        sleep=lambda s: (waits.append(s), twin.calls.append("wait")))
+    assert inserter("Hello there.", submit=True) == "pasted"
+    assert twin.calls[-3:] == ["paste", "wait", "submit"]  # the app takes the paste before Return
+    assert waits == [insert.SUBMIT_DELAY]
+
+
+def test_no_return_without_submit(twin):
+    inserter, _ = make(twin)
+    inserter("Hello there.")
+    assert "submit" not in twin.calls
+
+
+def test_no_return_when_the_text_was_only_copied(twin):
+    twin.target = "none"
+    inserter, _ = make(twin)
+    assert inserter("Copy me", submit=True) == "copied"
+    assert "submit" not in twin.calls and "paste" not in twin.calls

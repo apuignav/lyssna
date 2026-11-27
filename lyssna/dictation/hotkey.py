@@ -10,8 +10,8 @@ The events:
 - trigger_pressed(t, alone): the dictation key went down. For a chord of two keys (Ctrl+Win)
   that is the moment both are held. alone is False when some other modifier is held too.
 - trigger_released(t): the dictation key went up; for a chord, the first of its keys let go.
-- key_pressed(key, t) and key_released(key, t): any other key, named "space", "escape" or
-  OTHER. A modifier that is not part of the trigger counts as OTHER when it goes down.
+- key_pressed(key, t) and key_released(key, t): any other key, named "space", "escape",
+  "return" or OTHER. A modifier that is not part of the trigger counts as OTHER when it goes down.
 
 Each returns True when the event must be swallowed.
 
@@ -23,13 +23,15 @@ The rules:
 - Holding: releasing the trigger stops (the text is pasted). Released within TAP_SECONDS, or
   any other key pressed while holding, cancels quietly and lets the keys through, so fn+arrow
   and a stray tap behave as if Lyssna were not there. The hands-free key (Space) locks the
-  recording and is swallowed. Repeats of the trigger are ignored.
+  recording and is swallowed. Return stops it like a release does, but with submit: the text
+  is pasted and then Return is pressed once. Return is swallowed. Repeats of the trigger are
+  ignored.
 - Double tap (when turned on): a tap that starts within DOUBLE_TAP_SECONDS of the end of an
   earlier tap locks instead of cancelling. The first tap was cancelled quietly like any tap;
   the second one's recording, started when it went down, simply keeps going hands-free. So a
   double tap throws away exactly what a single tap does, and nothing more.
-- Locked (hands-free): pressing the trigger again stops; Escape cancels (swallowed, and the
-  session offers Undo). Other keys go through untouched.
+- Locked (hands-free): pressing the trigger again stops; Return stops with submit (swallowed);
+  Escape cancels (swallowed, and the session offers Undo). Other keys go through untouched.
 
 The trigger events are never swallowed (the adapters only ever feed modifier keys as
 triggers, and holding a modifier back could leave an app believing it is stuck). Swallowed
@@ -45,7 +47,8 @@ log = logging.getLogger("lyssna.dictation.hotkey")
 
 SPACE = "space"
 ESCAPE = "escape"
-OTHER = "other"  # any key or modifier that is neither the trigger, the hands-free key nor Escape
+RETURN = "return"  # Return and the keypad Enter: finish the dictation and press Return after the paste
+OTHER = "other"  # any key or modifier that is neither the trigger, the hands-free key, Escape nor Return
 
 HANDS_FREE_KEYS = (SPACE,)
 
@@ -62,14 +65,15 @@ class PushToTalk:
     True to swallow the event.
 
     Callbacks: on_start() (may return False to refuse, e.g. while the last dictation is still
-    being processed; the press is then ignored), on_stop(), on_lock(), on_cancel(quiet):
-    quiet is True for a tap or a shortcut (nothing to tell the user), False for Escape."""
+    being processed; the press is then ignored), on_stop() or, for Return, on_stop(submit=True),
+    on_lock(), on_cancel(quiet): quiet is True for a tap or a shortcut (nothing to tell the
+    user), False for Escape."""
 
     def __init__(
         self,
         hands_free: str = SPACE,
         on_start: Callable[[], bool | None] = _noop,
-        on_stop: Callable[[], None] = _noop,
+        on_stop: Callable[..., None] = _noop,
         on_lock: Callable[[], None] = _noop,
         on_cancel: Callable[[bool], None] = _noop,
         tap_seconds: float = TAP_SECONDS,
@@ -146,6 +150,12 @@ class PushToTalk:
     def key_pressed(self, key: str, t: float) -> bool:
         if key in self._swallowing:
             return True  # auto-repeat of a key whose press we took
+        if self.state in ("holding", "locked") and key == RETURN:
+            self.state = "idle"
+            self._swallowing.add(key)
+            self._last_tap_end = None
+            self.on_stop(submit=True)
+            return True
         if self.state == "holding":
             if key == self.hands_free:
                 self.state = "locked"

@@ -269,7 +269,7 @@ def _public(module: str) -> tuple[set[str], dict[str, set[str]]]:
 def test_the_typing_and_field_probe_twins_match():
     """Dictation's typing and its correction watcher see the same operations on both systems."""
     assert _public("lyssna.mac.insert") == _public("lyssna.win.insert") == (
-        {"text_target", "put_text", "snapshot", "restore_unless_changed", "paste"}, {})
+        {"text_target", "put_text", "snapshot", "restore_unless_changed", "paste", "submit"}, {})
     assert _public("lyssna.mac.fieldprobe") == _public("lyssna.win.fieldprobe") == (
         set(), {"FieldProbe": {"focused", "value", "same", "front_pid"}})
 

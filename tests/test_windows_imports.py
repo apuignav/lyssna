@@ -109,7 +109,7 @@ SCRIPT = textwrap.dedent(
     # in tests/test_architecture.py; here the Windows ones must be what dictation reaches.
     assert host.insert.__name__ == "lyssna.win.insert" and host.field_probe.__name__ == "lyssna.win.fieldprobe", (
         host.insert.__name__, host.field_probe.__name__)
-    assert public_functions(host.insert) == {"text_target", "put_text", "snapshot", "restore_unless_changed", "paste"}, (
+    assert public_functions(host.insert) == {"text_target", "put_text", "snapshot", "restore_unless_changed", "paste", "submit"}, (
         public_functions(host.insert))
     probe = host.field_probe.FieldProbe
     probe_methods = {m for m in vars(probe) if not m.startswith("_") and callable(getattr(probe, m))}

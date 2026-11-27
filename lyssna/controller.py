@@ -750,8 +750,8 @@ class Controller:
     def dictation_lock(self) -> None:
         self.dictation.lock()
 
-    def dictation_stop(self) -> None:
-        self.dictation.stop()
+    def dictation_stop(self, submit: bool = False) -> None:
+        self.dictation.stop(submit=submit)
 
     def dictation_cancel(self, quiet: bool = False) -> None:
         """Drop the recording; unless quiet, the toast offers Undo for a few seconds."""
