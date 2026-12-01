@@ -208,6 +208,12 @@ def test_a_long_sentence_is_cut_in_the_now_playing_line(tray, monkeypatch):
     assert line.startswith("Reading 1 of 3: word") and line.endswith("…") and len(line) <= 80
 
 
+def test_a_turned_off_hotkey_shows_no_shortcut_text(tray):
+    tray.hk = {**tray.hk, "stop": ""}
+    a = tray._action(tray.menu, "Stop", lambda: None, "stop")
+    assert a.text() == "Stop"
+
+
 def test_hotkeys_show_at_the_right_without_being_shortcuts(tray):
     pretty = win_statusbar.shortcut_text
     hk = tray.ctl.cfg["hotkeys"]

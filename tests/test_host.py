@@ -71,3 +71,10 @@ def test_windows_table_knows_every_mac_key_name():
 def test_windows_pretty_names():
     assert win_hotkeys.pretty(hotkeys.tokens("ctrl+alt+s")) == "Ctrl+Alt+S"
     assert win_hotkeys.pretty(hotkeys.tokens("cmd+shift+space")) == "Win+Shift+Space"
+
+
+def test_a_label_for_a_turned_off_hotkey_has_no_shortcut_text():
+    assert hotkeys.is_off("") and hotkeys.is_off("  ") and not hotkeys.is_off("ctrl+alt+s")
+    assert hotkeys.hint("Stop", "") == "Stop"
+    assert hotkeys.hint("Stop", "ctrl+alt+x") == "Stop  " + hotkeys.pretty("ctrl+alt+x")
+    assert hotkeys.hint("Speed", "", "ctrl+alt+=") == "Speed  " + hotkeys.pretty("ctrl+alt+=")

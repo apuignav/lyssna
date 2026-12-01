@@ -88,6 +88,7 @@ cache_max_mb = 500
 local_only = false
 
 [hotkeys]
+# An empty value ("") turns that hotkey off.
 speak  = "ctrl+alt+s"      # read the selected text (falls back to the clipboard)
 pause  = "ctrl+alt+space"  # pause / resume
 stop   = "ctrl+alt+x"

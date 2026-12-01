@@ -39,6 +39,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox,
 from .. import __version__, config, host, support, whatsnew
 from ..controller import Notice
 from ..dictation import cleaners, transcribers
+from ..hotkeys import is_off
 from ..meeting.session import MeetingStatus
 from ..menu import (
     DETECT_CALLS_TITLE,
@@ -354,7 +355,7 @@ class Tray:
         `spec`) if given. Without `fn` it is a greyed-out, non-clickable line, as an item without
         a callback is on the Mac."""
         spec = str(self.hk.get(hotkey, "")) if hotkey else spec
-        keys = self.key_text(spec) if spec else ""
+        keys = self.key_text(spec) if not is_off(spec) else ""
         a = QAction(f"{title}\t{keys}" if keys else title, menu)
         a.setMenuRole(QAction.MenuRole.NoRole)  # never moved to a Mac application menu by its title
         a.setCheckable(checkable)
