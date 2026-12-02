@@ -178,6 +178,15 @@ def test_a_bad_hotkey_is_logged_and_skipped(make_app, caplog):
     assert len(a.keyboard.bound) == 9 and "ctrl+alt+nosuchkey" not in a.keyboard.bound
 
 
+def test_an_empty_hotkey_is_off_without_an_error(make_app, caplog):
+    template = config.TEMPLATE.replace('paste_last = "ctrl+alt+v"', 'paste_last = ""')
+    template = template.replace('pause  = "ctrl+alt+space"', 'pause  = "  "')
+    assert template != config.TEMPLATE
+    a = make_app(template=template)
+    assert len(a.keyboard.bound) == 8  # 10 hotkeys, two turned off
+    assert not [r for r in caplog.records if r.levelno >= 40]
+
+
 def test_the_speak_hotkey_dismisses_the_play_button(lyssna, monkeypatch):
     calls = []
     monkeypatch.setattr(lyssna.selection_button, "dismiss", lambda: calls.append("dismiss"))

@@ -130,6 +130,15 @@ def test_top_level_menu_when_idle(menubar):
     ]
 
 
+def test_a_turned_off_hotkey_shows_no_shortcut_on_a_menu_item():
+    import rumps
+
+    from lyssna.legacy.app import with_shortcut
+
+    item = with_shortcut(rumps.MenuItem("Stop"), "")
+    assert item._menuitem.keyEquivalent() == "" and item._menuitem.keyEquivalentModifierMask() == 0
+
+
 def test_support_row_shows_once_the_website_has_an_address(menubar, monkeypatch):
     from lyssna import support
 

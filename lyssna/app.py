@@ -44,7 +44,7 @@ from collections.abc import Callable
 from . import __version__, config, host, whatsnew
 from .controller import Controller, Notice
 from .gestures import Point, SelectionGestureDetector
-from .hotkeys import pretty
+from .hotkeys import hint, is_off, pretty
 from .menu import key_name
 from .player import Status
 from .selection import SelectionWatcher
@@ -149,9 +149,9 @@ class LyssnaApp:
             self.ctl.subscribe_dictation(mp.dictation_update)
             mp.status_fn = lambda: self.ctl.status  # so a queued update can check the live state
             mp.set_tooltips({
-                "toggle": f"Pause / resume  {pretty(hk['pause'])}", "stop": f"Stop  {pretty(hk['stop'])}",
-                "back": f"Previous sentence  {pretty(hk['prev'])}", "forward": f"Next sentence  {pretty(hk['next'])}",
-                "speed": f"Speed  {pretty(hk['slower'])} / {pretty(hk['faster'])}",
+                "toggle": hint("Pause / resume", hk["pause"]), "stop": hint("Stop", hk["stop"]),
+                "back": hint("Previous sentence", hk["prev"]), "forward": hint("Next sentence", hk["next"]),
+                "speed": hint("Speed", hk["slower"], hk["faster"]),
             })
         self.toast = Toast()
         # Always queued, never inline, as on the Mac.
@@ -201,6 +201,9 @@ class LyssnaApp:
                            ("next", self.ctl.next), ("prev", self.ctl.prev), ("faster", self.ctl.faster),
                            ("slower", self.ctl.slower), ("button", self._toggle_button_from_hotkey),
                            ("paste_last", self.ctl.paste_last), ("meeting", self.ctl.meeting_toggle)):
+            if is_off(hk[action]):
+                log.info("hotkey for %s is off", action)
+                continue
             try:
                 self.keyboard.bind(hk[action], fn)
             except ValueError as e:

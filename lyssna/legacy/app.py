@@ -16,7 +16,7 @@ from Foundation import NSURL, NSNotificationCenter, NSOperationQueue
 from .. import __version__, config, support, whatsnew
 from ..controller import Controller, Notice
 from ..dictation import cleaners, transcribers
-from ..hotkeys import pretty, tokens
+from ..hotkeys import hint, is_off, pretty, tokens
 from ..mac import autostart, capture
 from ..mac.events import KeyboardTap, MouseTap, Point, SelectionGestureDetector, accessibility_trusted
 from ..mac.ipc import ControlServer
@@ -76,7 +76,7 @@ def with_shortcut(item: rumps.MenuItem, spec: str) -> rumps.MenuItem:
     """Show a hotkey on a menu item the native way (right-aligned glyphs), e.g. "ctrl+alt+s"."""
     mask = 0
     key = ""
-    for part in tokens(spec):
+    for part in tokens("" if is_off(spec) else spec):
         if part in _MOD_FLAGS:
             mask |= _MOD_FLAGS[part]
         else:
@@ -664,9 +664,9 @@ class LyssnaApp:
             self.mini_player.status_fn = lambda: self.ctl.status  # so a queued update can check the live state
             hk = self.ctl.cfg["hotkeys"]
             self.mini_player.set_tooltips({
-                "toggle": f"Pause / resume  {pretty(hk['pause'])}", "stop": f"Stop  {pretty(hk['stop'])}",
-                "back": f"Previous sentence  {pretty(hk['prev'])}", "forward": f"Next sentence  {pretty(hk['next'])}",
-                "speed": f"Speed  {pretty(hk['slower'])} / {pretty(hk['faster'])}",
+                "toggle": hint("Pause / resume", hk["pause"]), "stop": hint("Stop", hk["stop"]),
+                "back": hint("Previous sentence", hk["prev"]), "forward": hint("Next sentence", hk["next"]),
+                "speed": hint("Speed", hk["slower"], hk["faster"]),
             })
         self.toast = Toast.alloc().init()
         # Always queued, never inline: a toast can come from inside the keyboard tap's callback.
@@ -692,6 +692,9 @@ class LyssnaApp:
         for action, fn in (("speak", self._speak_from_hotkey), ("pause", self.ctl.toggle_pause), ("stop", self.ctl.stop),
                            ("next", self.ctl.next), ("prev", self.ctl.prev), ("faster", self.ctl.faster), ("slower", self.ctl.slower),
                            ("button", self._toggle_button_from_hotkey), ("paste_last", self.ctl.paste_last)):
+            if is_off(hk[action]):
+                log.info("hotkey for %s is off", action)
+                continue
             try:
                 self.keyboard.bind(hk[action], fn)
             except ValueError as e:
