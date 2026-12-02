@@ -69,7 +69,7 @@ def machine(monkeypatch):
     monkeypatch.setattr(insert, "_pasteboard", lambda: pb)
     monkeypatch.setattr(capture, "focused_element", lambda: object())
     monkeypatch.setattr(insert, "_classify", lambda element: state["target"])
-    monkeypatch.setattr(capture, "send_key", lambda key, flags: state["keys"].append((key, flags)))
+    monkeypatch.setattr(capture, "send_key", lambda key, flags=0: state["keys"].append((key, flags)))
     monkeypatch.setattr(capture, "_wait_for_modifiers_release", wait)
     inserter = Inserter(system=insert, later=lambda delay, fn: state["later"].append(fn))
     return inserter, pb, state
@@ -86,6 +86,13 @@ def test_paste_puts_text_on_the_clipboard_presses_cmd_v_and_restores(machine):
     (restore,) = state["later"]
     assert restore() is True
     assert contents(pb) == [{PLAIN: b"what was there", "public.rtf": b"{\\rtf1 x}"}]
+
+
+def test_submit_presses_plain_return_after_cmd_v(machine):
+    inserter, _, state = machine
+    inserter.sleep = lambda s: state["keys"].append("wait")
+    assert inserter.paste("send me", submit=True) == "pasted"
+    assert state["keys"] == [(insert.KEY_V, Quartz.kCGEventFlagMaskCommand), "wait", (insert.KEY_RETURN, 0)]
 
 
 def test_an_unknown_target_is_pasted_too(machine):

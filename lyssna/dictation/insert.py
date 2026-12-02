@@ -14,7 +14,11 @@ looked up when a paste happens. Both offer the same five operations:
 text_target() -> "text" | "maybe" | "none", put_text(text, transient) -> token,
 snapshot() -> saved, restore_unless_changed(saved, token), and paste().
 
-The text is pasted exactly as given: no trailing space is added."""
+The text is pasted exactly as given: no trailing space is added.
+
+With submit, Return is pressed once after the paste, SUBMIT_DELAY later so the app handles the
+paste first. Only a paste gets it: text left on the clipboard ("copied") is never submitted. The
+system offers submit() for it (the Mac's does; the PC's is not needed yet)."""
 
 from __future__ import annotations
 
@@ -27,27 +31,32 @@ from .. import host
 
 log = logging.getLogger("lyssna.dictation.insert")
 
+SUBMIT_DELAY = 0.25  # seconds between Cmd+V and the Return that submits; the app must take the paste first
 RESTORE_DELAY = 0.5  # seconds before the previous clipboard comes back; slow apps read the paste lazily
 
 
 class Inserter:
-    """paste(text) -> "pasted" | "copied". The system's pieces and the delayed restore are
-    injectable for tests."""
+    """paste(text, submit=False) -> "pasted" | "copied". The system's pieces, the delayed
+    restore and the wait before Return are injectable for tests."""
 
     def __init__(
         self,
         system=None,
         later: Callable[[float, Callable[[], None]], None] | None = None,
         restore_delay: float = RESTORE_DELAY,
+        sleep: Callable[[float], None] = time.sleep,
+        submit_delay: float = SUBMIT_DELAY,
     ):
         self._system = system  # host.insert unless a test passes a fake, looked up at paste time
         self.later = later or _later
         self.restore_delay = restore_delay
+        self.sleep = sleep
+        self.submit_delay = submit_delay
 
-    def __call__(self, text: str) -> str:
-        return self.paste(text)
+    def __call__(self, text: str, submit: bool = False) -> str:
+        return self.paste(text, submit)
 
-    def paste(self, text: str) -> str:
+    def paste(self, text: str, submit: bool = False) -> str:
         system = self._system or host.insert
         kind = system.text_target()
         if kind == "none":
@@ -57,6 +66,9 @@ class Inserter:
         saved = system.snapshot()
         token = system.put_text(text, transient=True)
         system.paste()
+        if submit:
+            self.sleep(self.submit_delay)
+            system.submit()
         self.later(self.restore_delay, lambda: system.restore_unless_changed(saved, token))
         log.info("pasted %d chars (target %s)", len(text), kind)
         return "pasted"

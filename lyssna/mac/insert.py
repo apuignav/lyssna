@@ -25,6 +25,7 @@ from . import capture
 log = logging.getLogger("lyssna.mac.insert")
 
 KEY_V = 9
+KEY_RETURN = 36
 
 TRANSIENT_TYPE = "org.nspasteboard.TransientType"
 CONCEALED_TYPE = "org.nspasteboard.ConcealedType"
@@ -116,3 +117,8 @@ def _paste_flags() -> int:
     import Quartz
 
     return Quartz.kCGEventFlagMaskCommand
+
+
+def submit() -> None:
+    """Press Return in the front app, to send what was just pasted."""
+    capture.send_key(KEY_RETURN)

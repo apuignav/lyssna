@@ -3,7 +3,7 @@ The Mac's and the PC's raw keys are checked in test_mac_pushtotalk.py and test_w
 
 import pytest
 
-from lyssna.dictation.hotkey import ESCAPE, OTHER, SPACE, PushToTalk
+from lyssna.dictation.hotkey import ESCAPE, OTHER, RETURN, SPACE, PushToTalk
 
 
 def make(refuse=False, double_tap=False):
@@ -15,7 +15,7 @@ def make(refuse=False, double_tap=False):
 
     ptt = PushToTalk(
         on_start=start,
-        on_stop=lambda: calls.append("stop"),
+        on_stop=lambda submit=False: calls.append("stop submit" if submit else "stop"),
         on_lock=lambda: calls.append("lock"),
         on_cancel=lambda quiet: calls.append("cancel quiet" if quiet else "cancel"),
         double_tap=double_tap,
@@ -242,3 +242,31 @@ def test_without_double_tap_two_quick_taps_are_two_taps():
         ptt.trigger_pressed(t)
         ptt.trigger_released(t + 0.1)
     assert calls == ["start", "cancel quiet", "start", "cancel quiet"] and ptt.state == "idle"
+
+
+def test_return_while_holding_stops_with_submit_and_is_swallowed():
+    ptt, calls = make()
+    ptt.trigger_pressed(0.0)
+    assert ptt.key_pressed(RETURN, 0.5) is True
+    assert ptt.key_pressed(RETURN, 0.6) is True  # auto-repeat of the same press
+    assert ptt.key_released(RETURN, 0.7) is True
+    ptt.trigger_released(1.0)  # letting go afterwards does nothing more
+    assert calls == ["start", "stop submit"] and ptt.state == "idle"
+    assert ptt.key_pressed(RETURN, 2.0) is False  # idle: Return belongs to the app again
+    assert ptt.key_released(RETURN, 2.1) is False
+
+
+def test_return_while_locked_stops_with_submit_and_is_swallowed():
+    ptt, calls = make()
+    lock(ptt)
+    assert ptt.key_pressed(RETURN, 2.0) is True
+    assert ptt.key_pressed(RETURN, 2.1) is True
+    assert ptt.key_released(RETURN, 2.2) is True
+    assert calls == ["start", "lock", "stop submit"] and ptt.state == "idle"
+
+
+def test_letting_go_of_the_trigger_still_stops_without_submit():
+    ptt, calls = make()
+    ptt.trigger_pressed(0.0)
+    ptt.trigger_released(1.0)
+    assert calls == ["start", "stop"]
