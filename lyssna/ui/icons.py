@@ -311,6 +311,30 @@ def _gearshape(w: float) -> QPainterPath:
     return _union(_stroke(gear, w), _stroke(hole, w))
 
 
+def _globe(w: float) -> QPainterPath:
+    """A globe: the outline, one meridian as a narrow ellipse, the equator and two latitudes."""
+    r = 0.46 - w / 2
+    ring = _circle(0.0, 0.0, r)
+    meridian = QPainterPath()
+    meridian.addEllipse(QRectF(-r * 0.45, -r, 2 * r * 0.45, 2 * r))
+    lat = r * 0.5
+    half = math.sqrt(r * r - lat * lat) - w * 0.3
+    lines = _union(_line((-r, 0.0), (r, 0.0)), _line((-half, -lat), (half, -lat)), _line((-half, lat), (half, lat)))
+    return _union(_stroke(ring, w), _stroke(meridian, w * 0.85), _stroke(lines, w * 0.85))
+
+
+def _trash(w: float) -> QPainterPath:
+    """A bin: the lid line with its handle, and the can narrowing a little to the bottom, with
+    two ribs."""
+    w *= 0.9  # outlined like the lock and the pages
+    h = w / 2
+    lid = _line((-0.42 + h, -0.30), (0.42 - h, -0.30))
+    handle = _line((-0.13, -0.30), (-0.13, -0.44 + h), (0.13, -0.44 + h), (0.13, -0.30))
+    can = _line((-0.32 + h, -0.30), (-0.27 + h, 0.48 - h), (0.27 - h, 0.48 - h), (0.32 - h, -0.30))
+    ribs = _union(_line((-0.09, -0.15), (-0.08, 0.32)), _line((0.09, -0.15), (0.08, 0.32)))
+    return _union(_stroke(lid, w), _stroke(handle, w), _stroke(can, w), _stroke(ribs, w * 0.85))
+
+
 def _record(w: float) -> QPainterPath:
     """A solid dot (the meeting's record light)."""
     return _circle(0.0, 0.0, 0.40)
@@ -373,6 +397,8 @@ ICONS: dict[str, Callable[[float], QPainterPath]] = {
     "ellipsis": _ellipsis,
     "exclamationmark.triangle": _exclamation_triangle,
     "gearshape": _gearshape,
+    "globe": _globe,
+    "trash": _trash,
     "circle.fill": _record,
     "record.circle": _record_circle,
     "stop.fill": _stop,

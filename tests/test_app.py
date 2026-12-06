@@ -507,6 +507,25 @@ def test_the_tray_opens_setup_at_the_dictation_keys(lyssna, monkeypatch):
     assert opened == [(None, "openai")]
 
 
+def test_the_menu_and_the_offer_open_setup_on_languages(lyssna, monkeypatch):
+    opened = []
+    monkeypatch.setattr(lyssna, "show_languages", lambda: opened.append("languages"))
+    lyssna.tray.on_languages()
+    assert opened == ["languages"]
+    lyssna.ctl.open_languages()  # the offer's button: on the GUI thread
+    pump(lambda: len(opened) == 2)
+    assert opened == ["languages", "languages"]
+
+
+def test_show_languages_brings_setup_up_on_its_languages_view(lyssna):
+    lyssna.show_languages()
+    try:
+        w = lyssna.setup_window
+        assert w.isVisible() and w.languages_open == bool(w.lang_cards)
+    finally:
+        lyssna.setup_window.hide()
+
+
 def test_the_microphone_is_warmed_once_at_launch(lyssna):
     assert lyssna.warmed == [True]
 
@@ -522,6 +541,12 @@ def test_the_ui_command_says_whether_dictation_is_ready(lyssna):
     assert cleanup["llama_cpp"].startswith(("imported ", "missing: ", "not used")), cleanup
     assert "shown" not in reply
     assert lyssna.ctl.dispatch({"cmd": "ui", "show": "setup"})["shown"] == "setup"
+
+
+def test_the_ui_command_checks_the_swedish_code_only_when_asked(lyssna):
+    assert "languages" not in lyssna.ctl.dispatch({"cmd": "ui"})
+    reply = lyssna.ctl.dispatch({"cmd": "ui", "probe": "languages"})
+    assert reply["languages"]["ok"] is True, reply["languages"]
 
 
 def test_shutdown_cancels_the_timers_still_waiting(lyssna):

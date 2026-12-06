@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import config, host, keystore, migrate, policy, usage
+from . import config, host, keystore, languages, migrate, policy, usage
 from .cache import AudioCache, cache_enabled
 from .dictation import cleaners, transcribers
 from .dictation import models as dictation_models
@@ -35,7 +35,17 @@ from .meeting.calls import CallRules
 from .meeting.session import MeetingSession, MeetingStatus
 from .menu import dictation_privacy
 from .player import Reader, Status
-from .providers import REGISTRY, allowed, effective_provider, get_provider, kokoro, local_fallback
+from .providers import (
+    REGISTRY,
+    SupertonicProvider,
+    allowed,
+    effective_provider,
+    get_provider,
+    kokoro,
+    language_for_reading,
+    local_fallback,
+    supertonic,
+)
 from .providers.base import error_summary
 from .ui.layout.library import resolve_section  # pure names, no Qt
 from .ui.layout.tokens import resolve_theme  # pure numbers and names, no Qt
@@ -89,6 +99,26 @@ CALL_OFFER_SECONDS = 12.0
 CALL_KEY = "call"  # the offer and the stop replace each other in place
 
 
+# Languages (see lyssna/languages.py): the one-time offer when Lyssna hears or is given Swedish.
+LANGUAGE_OFFER_HEARD = "This sounds like Swedish. Lyssna can add Swedish."
+LANGUAGE_OFFER_TEXT = "This text is Swedish. Lyssna can add a Swedish voice."
+ADD_SWEDISH = "Add Swedish"
+LANGUAGE_OFFER_KEY = "language-offer"
+LANGUAGE_FAILED = "The Swedish models did not download. Try again."
+LANGUAGE_SEEN = 3       # the offer looks at the last this many dictations...
+LANGUAGE_FLAGGED = 2    # ...and comes when at least this many of them sounded Swedish
+
+
+@dataclass(frozen=True)
+class LanguageState:
+    """Where an optional language stands: "absent" (not added), "downloading" (fraction done,
+    0..1), "ready", or "error" (with the message for the user)."""
+
+    status: str
+    fraction: float = 0.0
+    error: str = ""
+
+
 @dataclass(frozen=True)
 class Notice:
     """A short message for the toast at the bottom of the screen, with at most one action."""
@@ -121,7 +151,8 @@ class Controller:
         self._observers: list[Callable[[Status], None]] = []
         cache = AudioCache.from_config(self.cfg)
         cache.trim_in_background()  # once per launch; puts trim again every so often
-        self.reader = Reader(self._provider, speed=float(self.cfg.get("speed", 1.0)), cache=cache, on_change=self._changed)
+        self.reader = Reader(self._provider, speed=float(self.cfg.get("speed", 1.0)), cache=cache, on_change=self._changed,
+                             provider_for_text=self._provider_for_text)
         self.message: str = ""  # transient user-facing notice (errors, "nothing selected")
         self.extensions: dict[str, Callable[[dict], dict]] = {}  # extra socket commands registered by the app layer
         # The selected text in Lyssna's own active window ("" for none), or None when the
@@ -141,6 +172,13 @@ class Controller:
         self._retry_target: tuple[str, bool] | None = None  # (entry id, paste) the failure toast's Retry runs
         self._held: tuple[str, object, float] | None = None  # history off: (id, samples, monotonic deadline)
         self._last: tuple[str, str] | None = None  # the latest dictation this run: ("text", text) or ("failed", id)
+        # Languages beside English (lyssna.languages). The app sets open_languages (Setup on
+        # Languages); language_observers are told the code whenever a language's state changes.
+        self.open_languages: Callable[[], None] = lambda: None
+        self.language_observers: list[Callable[[str], None]] = []
+        self._language_lock = threading.Lock()
+        self._language_watching: set[str] = set()
+        self._heard_swedish: list[bool] = []  # the last few dictations: did they sound Swedish?
         self.dictation = self._make_dictation()
         # Meetings. The app sets on_meeting_consent (show the reminder window, then call the
         # function it gets) and copy_text (put text on the clipboard).
@@ -155,6 +193,7 @@ class Controller:
         keystore.load(key_sections(), first=self._move_keys_to_keychain)
         self._check_provider()  # at once when the answer is known already (no key needed, or cached)
         kokoro.start_upgrade()  # an older install's int8 voice model: fetch the new one quietly
+        self._resume_languages()
 
     # -- API keys at launch ------------------------------------------------------------
 
@@ -246,6 +285,25 @@ class Controller:
         self._keep_local()  # the config file or the managed preference may have changed since
         self.reader.cache.enabled = cache_enabled(self.cfg)  # `cache = false` applies from the next reading
         return get_provider(self.cfg["provider"], self.cfg)
+
+    def _provider_for_text(self, text: str, first: bool = True):
+        """The Swedish voice for one reading when the text is Swedish and Swedish is added and
+        downloaded (lyssna.providers.language_for_reading); None for the chosen engine, which
+        the reader then gets from _provider. A new reading of Swedish text without Swedish
+        added offers it (once ever)."""
+        self.reload_config()
+        lang, offer = language_for_reading(text, self.cfg)
+        if offer and first and callable(getattr(self, "offer_language_for_text", None)):
+            try:
+                self.offer_language_for_text(text)
+            except Exception:
+                log.exception("could not offer the language")
+        if not lang:
+            return None
+        self.reader.cache.enabled = cache_enabled(self.cfg)
+        provider = SupertonicProvider(self.cfg.get(SupertonicProvider.section(), {}), lang=lang)
+        log.info("reading in %s with %s", lang, provider.voice)
+        return provider
 
     def set_provider(self, name: str) -> None:
         """Switch engines and let the new one start any one-time setup (Kokoro downloads its
@@ -411,6 +469,47 @@ class Controller:
         self.cfg = config.update(**{f"{cls.section()}.voice": name})
         log.info("voice set to %s", name)
         if self.reader.is_active():
+            self.reader.restart_from_current()
+
+    def reading_language(self) -> str:
+        """"sv" while a reading in progress is read with the Swedish voice, else ""."""
+        provider = self.reader.reading_provider()
+        return getattr(provider, "lang", "") if getattr(provider, "name", "") == SupertonicProvider.name else ""
+
+    def reading_voices(self) -> tuple[list[tuple[str, str]], str]:
+        """([(voice id, label)], current id) for the voice the player shows: the Swedish voices
+        ("Saga · SE", "Erik · SE") while a Swedish reading is in progress, else the chosen engine's."""
+        if self.reading_language() == languages.SWEDISH:
+            return list(SupertonicProvider.voices), self.swedish_voice()
+        return self.voices(), self.current_voice()
+
+    def set_reading_voice(self, name: str) -> None:
+        """Pick a voice from the player: a Swedish one while Swedish is read, else the engine's."""
+        if self.reading_language() == languages.SWEDISH:
+            self.set_swedish_voice(name)
+        else:
+            self.set_voice(name)
+
+    def swedish_voices(self) -> list[tuple[str, str]]:
+        """(voice id, menu label) pairs for reading Swedish; empty while Swedish is not added."""
+        if languages.SWEDISH not in languages.added(self.cfg):
+            return []
+        return list(SupertonicProvider.voices)
+
+    def swedish_voice(self) -> str:
+        """The voice Swedish text is read with (F1 unless the user picked another)."""
+        return SupertonicProvider(self.cfg.get(SupertonicProvider.section(), {})).voice
+
+    def set_swedish_voice(self, name: str) -> None:
+        """Persist the Swedish voice. A Swedish reading in progress restarts at the current
+        sentence with the new voice, staying paused if it was paused."""
+        if name not in dict(SupertonicProvider.voices):
+            raise ValueError(f"unknown voice {name}")
+        if name == self.swedish_voice():
+            return
+        self.cfg = config.update(**{f"{SupertonicProvider.section()}.voice": name})
+        log.info("Swedish voice set to %s", name)
+        if self.reader.is_active() and self.reader.status.provider.startswith(SupertonicProvider.label):
             self.reader.restart_from_current()
 
     def provider_configured(self, name: str) -> bool:
@@ -672,6 +771,156 @@ class Controller:
         s1mini.unload()
         self.dictation.close()  # after the cancel queued above, so the microphone is released first
 
+    # -- languages -------------------------------------------------------------------
+
+    def language_state(self, code: str) -> LanguageState:
+        """Where the language stands, across all its downloads (speech model, helper, voice)."""
+        if code not in languages.OPTIONAL or code not in languages.added(self.cfg):
+            return LanguageState("absent")
+        ms = languages.models(code)
+        downloads = [m.download() for m in ms]
+        total = sum(m.total_bytes for m in ms)
+        if any(d.active() for d in downloads):
+            done = sum(m.total_bytes if m.present() else (d.done_bytes if d.active() else 0)
+                       for m, d in zip(ms, downloads, strict=True))
+            return LanguageState("downloading", min(1.0, done / total) if total else 0.0)
+        if all(m.present() for m in ms):
+            return LanguageState("ready", 1.0)
+        errors = [d.error for m, d in zip(ms, downloads, strict=True) if d.error and not m.present()]
+        return LanguageState("error", 0.0, errors[0] if errors else LANGUAGE_FAILED)
+
+    def language_add(self, code: str) -> None:
+        """Add a language: write it into [languages] added and start its downloads. The
+        observers hear about the progress and the end, as for the other model downloads."""
+        if code not in languages.OPTIONAL:
+            raise ValueError(f"unknown language {code}")
+        self.reload_config()
+        codes = languages.added(self.cfg)
+        if code not in codes:
+            self.cfg = config.update(**{"languages.added": [*codes, code]})
+        log.info("language %s added", code)
+        self._download_language(code)
+
+    def language_remove(self, code: str) -> None:
+        """Stop using a language and free its space: take it out of the config, stop a reading
+        in its voice, unload its models, then delete its model files (ModelSet.delete_files),
+        except any that English or another added language still needs. Adding it again
+        downloads it again."""
+        self.reload_config()
+        codes = languages.added(self.cfg)
+        if code in codes:
+            self.cfg = config.update(**{"languages.added": [c for c in codes if c != code]})
+            log.info("language %s removed", code)
+        if code == languages.SWEDISH and self.reader.is_active() \
+                and self.reader.status.provider.startswith(SupertonicProvider.label):
+            self.reader.stop()
+        self._unload_language(code)
+        keep = {m.name for other in languages.added(self.cfg) for m in languages.models(other)}
+        keep |= {m.name for m in [*self.local_dictation_models(), *(self.meeting_models() or [])]}
+        gone = [m for m in languages.models(code) if m.name not in keep]
+        for model in gone:  # a running download holds its .part open (Windows cannot delete it) and
+            download = model.download()  # would put the finished file in place afterwards
+            if download.active():
+                download.cancel()
+                download.wait()
+        for model in gone:
+            model.delete_files()  # the .part files too; a file it cannot delete is logged
+        self._language_changed(code)
+
+    @staticmethod
+    def _unload_language(code: str) -> None:
+        """Drop the language's models from memory before their files go."""
+        if code != languages.SWEDISH:
+            return
+        from .dictation.transcribers import whisper
+        from .providers import supertonic
+
+        whisper.unload()
+        with supertonic._load_lock:
+            supertonic._engine = None
+
+    def _language_changed(self, code: str) -> None:
+        for fn in list(self.language_observers):
+            try:
+                fn(code)
+            except Exception:
+                log.exception("language observer failed")
+
+    def _download_language(self, code: str) -> None:
+        for m in languages.models(code):
+            if not m.present():
+                m.download().start(on_done=lambda _err, c=code: self._language_changed(c))
+        self._language_changed(code)
+        with self._language_lock:
+            if code in self._language_watching:
+                return
+            self._language_watching.add(code)
+        threading.Thread(target=self._watch_language, args=(code,), daemon=True,
+                         name=f"lyssna-language-{code}").start()
+
+    def _watch_language(self, code: str, poll: float = 1.0) -> None:
+        """Tell the observers about the progress once a second while the language downloads."""
+        try:
+            while any(m.download().active() for m in languages.models(code)):
+                self._language_changed(code)
+                time.sleep(poll)
+        finally:
+            with self._language_lock:
+                self._language_watching.discard(code)
+        self._language_changed(code)
+
+    def _resume_languages(self) -> None:
+        """At launch: an added language whose downloads did not finish carries on quietly."""
+        try:
+            for code in languages.added(self.cfg):
+                if not languages.ready(code):
+                    self._download_language(code)
+        except Exception:
+            log.exception("could not resume the language downloads")
+
+    def _offer_language(self, code: str, text: str) -> bool:
+        """Offer a language once ever: the toast, and its code in [languages] offered."""
+        with self._language_lock:
+            self.reload_config()
+            if code in languages.added(self.cfg) or code in languages.offered(self.cfg):
+                return False
+            self.cfg = config.update(**{"languages.offered": [*languages.offered(self.cfg), code]})
+        log.info("offering language %s", code)
+        self.toast(Notice(text, ADD_SWEDISH, lambda: self.open_languages(), seconds=12.0, key=LANGUAGE_OFFER_KEY))
+        return True
+
+    def offer_language_for_text(self, text: str) -> bool:
+        """Reading aloud: Swedish text while Swedish is not added offers it, once ever. True
+        when the offer was shown."""
+        if languages.SWEDISH in languages.added(self.cfg) or languages.SWEDISH in languages.offered(self.cfg):
+            return False
+        if languages.text_language(text, (languages.ENGLISH, languages.SWEDISH)) != languages.SWEDISH:
+            return False
+        return self._offer_language(languages.SWEDISH, LANGUAGE_OFFER_TEXT)
+
+    def _notice_language(self, result: DictationResult) -> None:
+        """Without Swedish added: when 2 of the last 3 dictations sounded Swedish (judged from
+        what the English model wrote, at no cost), offer Swedish once."""
+        cfg = self.cfg
+        if languages.SWEDISH in languages.added(cfg) or languages.SWEDISH in languages.offered(cfg):
+            return
+        if result.transcriber != transcribers.LOCAL or not result.raw.strip():
+            return
+        try:
+            from .dictation.vocabulary import shared
+
+            known = {t.lower() for t in shared().terms()}
+        except Exception:
+            known = set()
+        flagged = languages.sounds_swedish(result.raw, known)
+        with self._language_lock:
+            self._heard_swedish = [*self._heard_swedish, flagged][-LANGUAGE_SEEN:]
+            offer = sum(self._heard_swedish) >= LANGUAGE_FLAGGED
+            if offer:
+                self._heard_swedish = []
+        if offer:
+            self._offer_language(languages.SWEDISH, LANGUAGE_OFFER_HEARD)
+
     # -- dictation -------------------------------------------------------------------
 
     def _make_dictation(self, pipeline=None, recorder=None, inserter=None, watcher=None, **options) -> DictationSession:
@@ -764,6 +1013,18 @@ class Controller:
     def warm_dictation(self) -> None:
         """At launch: get the microphone ready in the background, once access is granted."""
         threading.Thread(target=self.recorder.warm, daemon=True, name="lyssna-mic-warm").start()
+
+    def warm_swedish_voice(self, delay: float = 5.0) -> bool:
+        """At launch, with Swedish added and downloaded: load the Swedish voice in the background
+        a few seconds later, so the first Swedish reading starts as fast as the next ones. True
+        when the load was scheduled."""
+        if languages.SWEDISH not in languages.added(self.cfg) or not languages.ready(languages.SWEDISH):
+            return False
+        timer = threading.Timer(delay, supertonic.warm)
+        timer.daemon = True
+        timer.name = "lyssna-swedish-voice-warm"
+        timer.start()
+        return True
 
     def _busy_dictating(self) -> bool:
         if not self.dictating():
@@ -887,6 +1148,10 @@ class Controller:
         if result.text.strip():
             with self._dictation_lock:
                 self._last = ("text", result.text)
+        try:
+            self._notice_language(result)
+        except Exception:
+            log.exception("could not check the dictation's language")
         try:
             from .dictation import history
         except ImportError:
@@ -1093,10 +1358,14 @@ class Controller:
                               on_limit=on_limit, silence_seconds=silence, max_seconds=longest)
 
     def _meeting_processor(self, folder, progress, cancel) -> list[dict]:
-        """The transcript, with the Parakeet version dictation's language asks for."""
+        """The transcript, with the Parakeet version dictation's language asks for, and piece by
+        piece in the added languages (lyssna.dictation.route) when there are any."""
+        from .dictation import route
         from .meeting import process
 
-        return process.process(folder, model=self._meeting_speech_model(), progress=progress, cancel=cancel)
+        among = route.listening_for(self.cfg, transcribers.get_transcriber(transcribers.LOCAL, self.cfg))
+        extra = {"among": among} if among else {}  # without a language added: the call as before
+        return process.process(folder, model=self._meeting_speech_model(), progress=progress, cancel=cancel, **extra)
 
     def _meeting_speech_model(self):
         """The speech model a meeting's transcript uses: dictation's Parakeet for its language."""

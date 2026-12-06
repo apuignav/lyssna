@@ -57,6 +57,7 @@ import time
 from collections.abc import Callable
 from types import ModuleType
 
+import shiboken6
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QButtonGroup, QComboBox, QFrame, QLineEdit, QRadioButton, QScrollArea, QWidget
@@ -81,6 +82,7 @@ from .layout.setup import (
     DICTATE,
     DICTATION_KEY_ENGINES,
     DICTATION_KEYS,
+    ENGLISH_DOES,
     FIELD_H,
     FOOTER_H,
     GLOBE_POLL,
@@ -88,6 +90,13 @@ from .layout.setup import (
     INDENT,
     KEY_ROW_GAP,
     KEYS_GAP,
+    LANG_BUTTON_H,
+    LANG_BUTTON_PAD,
+    LANG_CHEVRON,
+    LANG_GAP,
+    LANG_ICON,
+    LANGUAGES_SUBTITLE,
+    LANGUAGES_TITLE,
     LISTEN,
     MARGIN,
     MARK_H,
@@ -106,15 +115,20 @@ from .layout.setup import (
     SUB_X,
     TEXT_W,
     TEXT_X,
+    VOICE_NOTICES,
+    VOICE_RULES,
     W,
     _size_text,
     caps_column,
     footer_status,
+    language_does,
+    language_size,
     opening_tab,
     segment_room,
     steps_left,
     tab_status,
 )
+from .library_parts import confirm
 from .mainthread import on_main
 from .mark import MarkView
 from .widgets import BAR_H, DISABLED_TITLE_ALPHA, PillButton, ProgressBar, button_focus, rounded
@@ -123,6 +137,7 @@ from .window import (
     Hairline,
     Label,
     LyssnaWindow,
+    TextButton,
     bad,
     css,
     good,
@@ -525,6 +540,67 @@ class KeyCaps(QWidget):
         p.end()
 
 
+class LanguagesButton(PillButton):
+    """The Languages button in the window's top right corner: a compact secondary pill with a
+    globe, "Languages" and a small right chevron, the mirror of the "‹ Setup" link that comes
+    back: it goes to the Languages page, it opens no list. A soft veil under the cursor and when
+    pressed; the app's own ring with the keyboard."""
+
+    def __init__(self, title: str, parent: QWidget, *, clicked: Callable[[], None] | None = None):
+        super().__init__(title, parent, clicked=clicked, focusable=True)
+        self.setFont(theme.ui_font(12))
+        self.setAccessibleName("Languages")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.hovered = False
+        self.size_to_fit()
+
+    def title_width(self) -> float:
+        return theme.text_width(self.text(), self.font())
+
+    def sizeHint(self) -> QSize:
+        w = 2 * LANG_BUTTON_PAD + LANG_ICON + LANG_GAP + self.title_width() + LANG_GAP + LANG_CHEVRON
+        return QSize(math.ceil(w), round(LANG_BUTTON_H))
+
+    def enterEvent(self, ev) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(ev)
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = rounded(r, r.height() / 2)
+        p.fillPath(path, theme.fill_soft())
+        p.setPen(QPen(theme.hairline(), 1.0))
+        p.drawPath(path)
+        if self.isDown():
+            p.fillPath(path, theme.content(0.08))
+        elif self.hovered:
+            p.fillPath(path, theme.content(0.06))
+        if self.hasFocus():
+            ring = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            p.setPen(QPen(theme.content(0.45), 2.0))
+            p.drawPath(rounded(ring, ring.height() / 2))
+        color = theme.content()
+        cy = self.height() / 2
+        x = LANG_BUTTON_PAD
+        icons.draw_icon(p, "globe", icons.icon_rect(x + LANG_ICON / 2, cy, LANG_ICON), color, "medium")
+        x += LANG_ICON + LANG_GAP
+        tw = self.title_width()
+        p.setPen(color)
+        theme.draw_text(p, QRectF(x, 0, tw + 1, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text(), self.font())
+        x += tw + LANG_GAP
+        icons.draw_icon(p, "chevron.right", icons.icon_rect(x + LANG_CHEVRON / 2, cy, LANG_CHEVRON),
+                        theme.content_dim(), "semibold")
+        p.end()
+
+
 class IconPillButton(PillButton):
     """A secondary pill with a small icon after its title: "Get a key" and its arrow. Sized as
     the Mac's: PILL_PAD, the title as a label frame (the advance plus TEXT_INSET each side), the
@@ -790,6 +866,67 @@ class _KeyRow:
         self.saving = False
 
 
+def _optional_languages() -> dict:
+    """The languages that can be added (lyssna.languages.OPTIONAL), by code; none where the
+    registry is missing."""
+    try:
+        from .. import languages
+    except ImportError:
+        return {}
+    return dict(getattr(languages, "OPTIONAL", {}) or {})
+
+
+class LinkButton(TextButton):
+    """A link inside a dim sentence that reads as one at rest: full colour and underlined."""
+
+    def paintEvent(self, ev) -> None:
+        hovered, self.hovered = self.hovered, False  # its own underline below, one line under all the words
+        try:
+            super().paintEvent(ev)
+        finally:
+            self.hovered = hovered
+        fm = QFontMetricsF(self.font())
+        y = (self.height() - fm.height()) / 2 + fm.ascent() + max(1.0, fm.underlinePos()) + 0.5
+        p = QPainter(self)
+        p.translate(self.paint_offset)
+        p.setPen(QPen(self.color(), 1.0 if self.hovered else 0.8))
+        p.drawLine(QPointF(TEXT_INSET, y), QPointF(self.width() - TEXT_INSET, y))
+        p.end()
+
+
+class _LanguageCard:
+    """One language that can be added, on the Languages view: its card, name, what it adds, its
+    honest note and size, Add (Try Again after an error), the progress, Ready and Remove, and
+    under the card the voice's licence line where its voice has one."""
+
+    def __init__(self, lang, c: QWidget, add: Callable[[str], None], remove: Callable[[str], None]):
+        code = lang.code
+        self.code, self.lang = code, lang
+        self.card = OptionCard(c)
+        self.name = Label(lang.name, c, size=13, weight="medium")
+        self.tag = Tag("Free and private", privacy_symbol(True), c)
+        self.does = Label(language_does(lang.name), c, size=12, color=theme.content_dim, wrap=True)
+        self.note = Label("", c, size=12, color=theme.content_dim, wrap=True)
+        self.add = _pill(f"Add {lang.name}", c, lambda: add(code), primary=True)
+        self.progress = ProgressBar(c)
+        self.progress.resize(200, round(BAR_H))
+        self.progress_text = Label("", c, font=theme.digits_font(12), color=theme.content_dim)
+        self.progress_text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.ready = StatusRow("Ready", c)
+        self.remove = TextButton("Remove", c, symbol="trash", clicked=lambda: remove(code))
+        self.error = Label("", c, size=12, color=bad, wrap=True)
+        words, url = VOICE_NOTICES.get(code, ("", ""))
+        self.notice = Label(words, c, size=12, color=theme.content_dim, wrap=True)
+        self.rules = LinkButton(VOICE_RULES, c, size=12, link=True, clicked=lambda: host.open_target(url))
+        self.has_notice = bool(words and url)
+
+    def set_note(self, status: str = "absent") -> None:
+        """The honest note and, until it is downloaded, the download's size (worked out on use,
+        as the size may change)."""
+        size = "" if status == "ready" else language_size(self.lang.download_mb)
+        self.note.set_text(f"{self.lang.note} {size}".strip())
+
+
 # -- the window --------------------------------------------------------------------------------
 
 
@@ -809,6 +946,7 @@ class SetupWindow(LyssnaWindow):
         self.key_table: ModuleType | None = None  # host.hotkey_table unless set
         self.built = False
         self.tab = LISTEN  # the tab on show; the user's choice while the window stays open
+        self.languages_open = False  # the Languages view shows instead of the tab's steps
         self._saving = False
         self._key_message = ("", "secondary")  # inline note under the key field: (text, tone)
         self._shape: dict | None = None  # what was visible at the last layout
@@ -826,12 +964,12 @@ class SetupWindow(LyssnaWindow):
 
     # -- showing -----------------------------------------------------------------------------
 
-    def show(self, engine: str | None = None, dictation: str | None = None) -> None:
+    def show(self, engine: str | None = None, dictation: str | None = None, languages: bool = False) -> None:
         """Bring the window up (building it the first time). `engine` opens Listen with that
         voice engine preselected under "Online, with your API key", for the menu's key entries;
         `dictation` opens Dictate with the online option picked and the cursor in that engine's
-        key field."""
-        self.prepare(engine, dictation, opening=not self.isVisible())
+        key field; `languages` opens the Languages view (the menu's Languages… and the offer)."""
+        self.prepare(engine, dictation, opening=not self.isVisible(), languages=languages)
         self.show_centered()
         row = next((r for r in self.key_rows if r.name == dictation), None)
         if row is not None and not row.field.isHidden():
@@ -844,18 +982,25 @@ class SetupWindow(LyssnaWindow):
             self.focus_nothing()  # Done stays unringed; Return is still Done (keyPressEvent)
         self._timer.start()
 
-    def prepare(self, engine: str | None = None, dictation: str | None = None, opening: bool = True) -> None:
+    def prepare(self, engine: str | None = None, dictation: str | None = None, opening: bool = True,
+                languages: bool = False) -> None:
         """Everything show() does short of putting the window on screen: build it if needed,
         point the choices, read the state afresh, and pick the tab. The tab changes only when
-        the window opens or the menu asks for a key; while it stays open the tab is the user's."""
+        the window opens or the menu asks for a key or for Languages; while it stays open the
+        tab is the user's."""
         if not self.built:
             self._build()
         self._choose_radio(engine)
         self._choose_dictation(dictation)
         self._read_globe(force=True)
         self._refresh(force=True)
-        if opening or engine is not None or dictation is not None:
+        if opening or engine is not None or dictation is not None or languages:
+            self.languages_open = languages and bool(self.lang_cards)
             self._select_tab(opening_tab(engine, dictation, *self._left))
+
+    def show_languages(self) -> None:
+        """Bring the window up on the Languages view."""
+        self.show(languages=True)
 
     def hideEvent(self, ev) -> None:
         self._timer.stop()
@@ -875,6 +1020,12 @@ class SetupWindow(LyssnaWindow):
         if checked and tab != self.tab:
             self._select_tab(tab)
 
+    def open_languages(self, on: bool = True) -> None:
+        """Show the Languages view (on) or go back to the tab it was opened from, from the top."""
+        self.languages_open = bool(on) and bool(self.lang_cards)
+        self._refresh(force=True)
+        self.scroll_area.verticalScrollBar().setValue(0)
+
     # -- building ----------------------------------------------------------------------------
 
     def _build(self) -> None:
@@ -890,9 +1041,15 @@ class SetupWindow(LyssnaWindow):
         self.header = QWidget(self)
         self.mark = MarkView(MARK_H, self.header)
         self.title = Label("Welcome to Lyssna", self.header, font=theme.serif_font(TITLE_SIZE))
-        subtitle = "Lyssna reads text aloud, types what you say and writes down your meetings. Set up each one below."
-        self.subtitle = Label(subtitle, self.header, size=13, color=theme.content_dim, wrap=True)
+        self._welcome = "Lyssna reads text aloud, types what you say and writes down your meetings. Set up each one below."
+        self.subtitle = Label(self._welcome, self.header, size=13, color=theme.content_dim, wrap=True)
         self.subtitle.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        # The Languages button in the top right corner (a setting of the whole app, so not a tab),
+        # and on the Languages view the way back to the tabs in the top left. Made before the
+        # switch, for the Tab order.
+        self.lang_back = TextButton("Setup", self.header, size=13, symbol="chevron.left",
+                                    clicked=lambda: self.open_languages(False))
+        self.lang_button = LanguagesButton("Languages", self.header, clicked=self.open_languages)
         self.switch = SwitchTrack(self.header)
         self.tab_listen = TabButton("Listen", self.switch)
         self.tab_dictate = TabButton("Dictate", self.switch)
@@ -995,6 +1152,7 @@ class SetupWindow(LyssnaWindow):
 
         self._build_dictation(c)
         self._build_meetings(c)
+        self._build_languages(c)
 
         for card in self.cards:
             card.lower()
@@ -1111,6 +1269,22 @@ class SetupWindow(LyssnaWindow):
         self.meeting_after = Label("to start or stop.", c, size=13, color=theme.content_dim)
         self.calls_note = Label("", c, size=12, color=theme.content_dim, wrap=True)
         self._set_meeting_caps()
+
+    def _build_languages(self, c: QWidget) -> None:
+        """The Languages view: English, always here, then a card per language that can be
+        added. Without the controller's language calls there is no view and no line for it."""
+        self.card_english = OptionCard(c)
+        self.english_name = Label("English", c, size=13, weight="medium")
+        self.english_tag = Tag("Free and private", privacy_symbol(True), c)
+        self.english_does = Label(ENGLISH_DOES, c, size=12, color=theme.content_dim, wrap=True)
+        self.english_ready = StatusRow("Installed", c)
+        known = callable(getattr(self.ctl, "language_state", None))
+        self.lang_cards = [_LanguageCard(lang, c, self.on_add_language, self.on_remove_language)
+                           for lang in (_optional_languages().values() if known else ())]
+        self.cards += [self.card_english, *(card.card for card in self.lang_cards)]
+        observers = getattr(self.ctl, "language_observers", None)
+        if self.lang_cards and isinstance(observers, list):
+            observers.append(self._language_changed)
 
     def restyle(self) -> None:
         if not self.built:
@@ -1262,6 +1436,7 @@ class SetupWindow(LyssnaWindow):
 
         dictation = self._refresh_dictation()
         meetings = self._refresh_meetings()
+        languages = self._refresh_languages()
 
         self._left = (steps_left((permission_done, voice_done)), steps_left(self._dictate_done),
                       steps_left(self._meetings_done))
@@ -1289,6 +1464,8 @@ class SetupWindow(LyssnaWindow):
             "texts": (body, error, text, self._saving, self.key_tag.text, self.download.text()),
             "dictation": dictation,
             "meetings": meetings,
+            "languages_open": self.languages_open,
+            "languages": languages,
         }
         if force or shape != self._shape:
             self._shape = shape
@@ -1432,6 +1609,26 @@ class SetupWindow(LyssnaWindow):
                 self.models_row.label.value(), self.models_note.value(), self.mic_row.label.value(),
                 tuple(self.meeting_keys.labels), calls, self.calls_note.value())
 
+    def _refresh_languages(self) -> tuple:
+        """Each language's state onto its card, and the line under the welcome. Returns what
+        decides the Languages view's layout."""
+        states = []
+        for card in self.lang_cards:
+            st = self.ctl.language_state(card.code)
+            status = str(getattr(st, "status", "absent"))
+            card.set_note(status)
+            if status == "downloading":
+                fraction = max(0.0, min(1.0, float(getattr(st, "fraction", 0.0) or 0.0)))
+                card.progress.set_fraction(fraction)
+                card.progress_text.set_text(f"{int(fraction * 100)}%")
+            error = ""
+            if status == "error":
+                error = str(getattr(st, "error", "") or "") or "The download stopped. Check your connection and try again."
+            card.error.set_text(error)
+            card.add.retitle("Try Again" if error else f"Add {card.lang.name}")  # keeps Add's width
+            states.append((card.code, status, error, card.note.value()))
+        return tuple(states)
+
     def _in_use(self, name: str) -> bool:
         if name in transcribers.REGISTRY:
             return self.ctl.current_transcriber() == name
@@ -1526,7 +1723,9 @@ class SetupWindow(LyssnaWindow):
         (keeping its top edge). Only the steps scroll when the screen is too short."""
         self._visible = set()
         y = STEPS_TOP
-        if self.tab == LISTEN:
+        if self.languages_open:
+            y = self._layout_languages(show["languages"], y)
+        elif self.tab == LISTEN:
             y = self._layout_listen(show, y)
         elif self.tab == DICTATE:
             y = self._layout_dictation(show["dictation"], y)
@@ -1547,14 +1746,36 @@ class SetupWindow(LyssnaWindow):
     def _layout_header(self) -> float:
         """The mark, the welcome and the switch, centred; returns the header's height."""
         y = HEADER_TOP
+        langs = self.languages_open
         self.mark.move(round((W - self.mark.width()) / 2), round(y))
+        self.lang_back.setVisible(langs)
+        if langs:  # the way back, at the left on the mark's line
+            self.lang_back.resize(self.lang_back.sizeHint())
+            place(self.lang_back, MARGIN - TextButton.PAD, y + (MARK_H - self.lang_back.height()) / 2)
+        button = bool(self.lang_cards) and not langs
+        self.lang_button.setVisible(button)
+        if button:  # its edge MARGIN in from the right, centred on the mark's line as the back link is
+            b = self.lang_button
+            place(b, W - MARGIN - b.width(), y + (MARK_H - b.height()) / 2)
         y += MARK_H + 10
+        self.title.set_text(LANGUAGES_TITLE if langs else "Welcome to Lyssna")
         _, th = self.title.fit()
         place(self.title, (W - self.title.exact_width()) / 2, y)  # centred on its half-point frame, as on the Mac
         y += th + 6
-        _, sh = self.subtitle.fit(W - 2 * MARGIN)
-        self.subtitle.move(round(MARGIN), round(y))
-        y += sh + 16
+        self.subtitle.set_text(LANGUAGES_SUBTITLE if langs else self._welcome)
+        wrap = W - 2 * MARGIN
+        if langs:  # two lines, broken after the first sentence rather than before its last words
+            first = LANGUAGES_SUBTITLE.split(". ")[0] + "."
+            wrap = min(wrap, math.ceil(theme.text_width(first, self.subtitle.font())) + 2 * TEXT_INSET + 1)
+        _, sh = self.subtitle.fit(wrap)
+        place(self.subtitle, (W - wrap) / 2, y)
+        y += sh
+        self.switch.setVisible(not langs)
+        if langs:
+            y += 18
+            self.header_line.setGeometry(0, round(y), round(W), 1)
+            return y + 1
+        y += 16
         buttons = list(self.tabs.values())
         n = len(buttons)
         # Equal thirds across the steps' width, whatever the statuses say, so the switch keeps its
@@ -1572,6 +1793,12 @@ class SetupWindow(LyssnaWindow):
         """A hairline, the status line on the left and Done on the right."""
         self.footer.setGeometry(0, round(h - FOOTER_H), round(W), round(FOOTER_H))
         self.footer_line.setGeometry(0, 0, round(W), 1)
+        # One primary button: on the Languages view, while a language can be added, Add is it.
+        primary = not (self.languages_open and any(card.add in self._visible for card in self.lang_cards))
+        if self.done.primary != primary:
+            self.done.primary = primary
+            self.done.setFont(theme.ui_font(13, "medium" if primary else "regular"))
+            self.done.update()
         self.done.move(round(W - 20 - self.done.width()), round((FOOTER_H - self.done.height()) / 2))
         _, sh = self.footer_status.fit()
         place(self.footer_status, MARGIN, (FOOTER_H - sh) / 2)
@@ -1729,6 +1956,85 @@ class SetupWindow(LyssnaWindow):
             y += gap + self.centre_row(row_x, y + gap)
         return y
 
+    def _layout_languages(self, states: tuple, y: float) -> float:
+        """The Languages view, from y down: English, then each language that can be added, as
+        option cards across the switch's width, the voice's licence line under its card.
+        Returns where it ends."""
+        put, centre_row = self.put, self.centre_row
+        x, right = MARGIN, W - MARGIN
+        in_x, in_r = x + CARD_PAD, right - CARD_PAD
+        in_w = in_r - in_x
+
+        def card_head(name: Label, tag: Tag, y: float) -> float:
+            name.fit()
+            return centre_row([(name, in_x), (tag, in_r - tag.width())], y)
+
+        def place_card(card: OptionCard, top: float, bottom: float, chosen: bool) -> None:
+            card.setGeometry(round(x), round(top), round(right - x), round(bottom - top))
+            card.set_chosen(chosen)
+            self._visible.add(card)
+
+        top = y
+        y += CARD_PAD + card_head(self.english_name, self.english_tag, y + CARD_PAD) + 4
+        y += put(self.english_does, in_x, y, in_w)
+        y += 8 + centre_row([(self.english_ready, in_x)], y + 8)
+        y += CARD_PAD
+        place_card(self.card_english, top, y, False)
+
+        for card, (_, status, error, _) in zip(self.lang_cards, states, strict=True):
+            y += 8
+            top = y
+            y += CARD_PAD + card_head(card.name, card.tag, y + CARD_PAD) + 4
+            y += put(card.does, in_x, y, in_w)
+            if card.note.value():
+                y += 4 + put(card.note, in_x, y + 4, in_w)
+            if status == "downloading":
+                y += 10 + self._progress_row(card.progress, card.progress_text, 8, y + 10, in_x, in_w)
+            elif status == "ready":
+                card.remove.resize(card.remove.sizeHint())
+                y += 8
+                h = centre_row([(card.ready, in_x)], y)
+                # Remove's words on Ready's baseline (Ready is 13 pt, Remove 12)
+                ready_base = card.ready.y() + card.ready.label.y() + QFontMetricsF(card.ready.label.font()).ascent()
+                remove_base = (card.remove.height() - QFontMetricsF(card.remove.font()).height()) / 2 \
+                    + QFontMetricsF(card.remove.font()).ascent()
+                place(card.remove, in_r - card.remove.width(), ready_base - remove_base)
+                self._visible.add(card.remove)
+                y += h
+            else:
+                y += 10 + centre_row([(card.add, in_x)], y + 10)
+                if error:
+                    y += 6 + put(card.error, in_x, y + 6, in_w)
+            if card.has_notice:  # the voice's licence line, last in the card, its link after its last word
+                y += 10 + self._credit(card, in_x, in_r, y + 10)
+            y += CARD_PAD
+            place_card(card.card, top, y, False)
+        return y
+
+    def _credit(self, card: _LanguageCard, x: float, right: float, y: float) -> float:
+        """The voice's licence line from (x, y), at most `right`, with "Read the rules" one space
+        after its last word where it fits. When the sentence and the link do not fit on one line
+        it breaks after the first sentence, so no word is left alone on a line and the link
+        follows the second. Returns its height."""
+        font = card.notice.font()
+        words, space = card.notice.value(), theme.text_width(" ", font)
+        card.rules.resize(card.rules.sizeHint())
+        wrap = right - x
+        first, dot, rest = words.partition(". ")
+        if rest and theme.text_width(words, font) + space + card.rules.width() > wrap - 2 * TEXT_INSET:
+            wrap = min(wrap, math.ceil(theme.text_width(first + dot.strip(), font)) + 2 * TEXT_INSET + 1)
+        h = self.put(card.notice, x, y, wrap)
+        lines = card.notice.lines()
+        after = x + theme.text_width(lines[-1], font) + space  # its words one space after the line's last word
+        pitch = h / max(1, len(lines))
+        if after + card.rules.width() <= right:
+            place(card.rules, after, y + h - pitch + (pitch - card.rules.height()) / 2)
+        else:
+            place(card.rules, x, y + h)
+            h += card.rules.height()
+        self._visible.add(card.rules)
+        return h
+
     def _mic_pill(self, mic: str) -> PillButton | None:
         return {"undetermined": self.mic_allow, "denied": self.mic_settings}.get(mic)
 
@@ -1783,12 +2089,46 @@ class SetupWindow(LyssnaWindow):
     # -- actions -----------------------------------------------------------------------------
 
     def keyPressEvent(self, ev) -> None:
-        """Enter is Done, as the Mac's default button, except in a key field (Enter saves there)."""
+        """Enter is Done, as the Mac's default button, except in a key field (Enter saves there)
+        and on the Languages button (Enter opens the Languages page, as Space does)."""
+        if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.focusWidget() is self.lang_button:
+            self.lang_button.click()
+            ev.accept()
+            return
         if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not isinstance(self.focusWidget(), KeyField):
             self.done.click()
             ev.accept()
             return
         super().keyPressEvent(ev)
+
+    def on_add_language(self, code: str) -> None:
+        """Add a language: the controller writes the config and starts its downloads."""
+        self.ctl.language_add(code)
+        self.on_change()
+        self._refresh(force=True)
+
+    def on_remove_language(self, code: str) -> None:
+        """Ask first, as Clear History does (library_parts.confirm: the system's sheet on the
+        Mac, the app's dialog elsewhere); only Remove takes the language out and deletes its files."""
+        card = next(c for c in self.lang_cards if c.code == code)
+        name = card.lang.name
+        size = _size_text(int(card.lang.download_mb) * 1_000_000)
+
+        def remove() -> None:
+            self.ctl.language_remove(code)
+            self.on_change()
+            self._refresh(force=True)
+
+        confirm(self, f"Remove {name}?", f"Its files are deleted from this computer, {size}. You can add {name} again later.",
+                "Remove", remove)
+
+    def _language_changed(self, code: str) -> None:
+        """A language's state changed (from any thread): show it."""
+        on_main(self._language_refresh)
+
+    def _language_refresh(self) -> None:
+        if shiboken6.isValid(self) and self.built:
+            self._refresh(force=True)
 
     def on_open_settings(self) -> None:
         self.accessibility_trusted(prompt=True)  # puts Lyssna in the list if it is not there yet
@@ -2010,6 +2350,24 @@ class _FakeModel:
         return self
 
 
+class _FakeLanguageState:
+    """A language's state as the controller reports it (Controller.language_state)."""
+
+    def __init__(self, status: str = "absent", fraction: float = 0.0, error: str = ""):
+        self.status, self.fraction, self.error = status, fraction, error
+
+
+class _FakeLanguage:
+    """A language as lyssna.languages.OPTIONAL holds it, with the size the build plan gives."""
+
+    def __init__(self, code: str, name: str, native: str, download_mb: int, note: str):
+        self.code, self.name, self.native, self.download_mb, self.note = code, name, native, download_mb, note
+
+
+FAKE_LANGUAGES = {"sv": _FakeLanguage("sv", "Swedish", "Svenska", 650, "Swedish dictation is rougher than English. Filler "
+                                      "words are removed, but the text is not polished.")}
+
+
 class _FakeController:
     """Just what the setup window reads, with no network and no real engine."""
 
@@ -2018,7 +2376,8 @@ class _FakeController:
                  dict_progress: float | None = None, dict_keys: tuple[str, ...] = (), online: bool = False,
                  hotkey: str = "fn", double_tap: bool | None = None, sound: str = "unavailable",
                  meeting_models: bool | None = None, meeting_progress: float | None = None, calls: bool = False,
-                 detect_calls: bool = True):
+                 detect_calls: bool = True, swedish: str = "absent", swedish_fraction: float = 0.0,
+                 swedish_error: str = ""):
         dictation = {"transcriber": "openai" if online else "parakeet", "cleaner": "haiku" if online else "s1-mini",
                      "cleanup": True, "hotkey": hotkey, "hands_free": "space",
                      **({} if double_tap is None else {"double_tap": double_tap})}
@@ -2037,6 +2396,24 @@ class _FakeController:
         self.meeting_progress = meeting_progress
         self.calls = calls
         self.detect_calls_enabled = detect_calls
+        self.languages = {"sv": _FakeLanguageState(swedish, swedish_fraction, swedish_error)}
+        self.language_observers: list[Callable[[str], None]] = []
+        self.language_calls: list[tuple[str, str]] = []  # ("add" or "remove", code), for the tests
+
+    def language_state(self, code: str):
+        return self.languages.get(code, _FakeLanguageState())
+
+    def language_add(self, code: str) -> None:
+        self.language_calls.append(("add", code))
+        self.languages[code] = _FakeLanguageState("downloading", 0.0)
+        for fn in list(self.language_observers):
+            fn(code)
+
+    def language_remove(self, code: str) -> None:
+        self.language_calls.append(("remove", code))
+        self.languages[code] = _FakeLanguageState()
+        for fn in list(self.language_observers):
+            fn(code)
 
     def local_only(self) -> bool:
         return self._local_only
@@ -2129,7 +2506,8 @@ def _key_table(system: str) -> ModuleType:
 def _preview(ctl: _FakeController, *, system: str = "pc", tab: str = LISTEN, engine: str | None = None,
              dictation: str | None = None, trusted: bool = True, taps_ok: bool = True, globe: str = "nothing",
              error: str = "", message: tuple[str, str] | None = None, saving: bool = False, key: str = "",
-             dict_saving: int | None = None, dict_message: tuple[int, str, str] | None = None) -> QWidget:
+             dict_saving: int | None = None, dict_message: tuple[int, str, str] | None = None,
+             languages: bool = False) -> QWidget:
     """A setup window built against `ctl` with the capabilities of `system` ("mac" or "pc")
     forced, never put on screen."""
     from unittest import mock
@@ -2142,7 +2520,8 @@ def _preview(ctl: _FakeController, *, system: str = "pc", tab: str = LISTEN, eng
             mock.patch.object(host, "SYSAUDIO_NEEDS_PERMISSION", mac), \
             mock.patch.object(kokoro.KokoroProvider, "can_run", classmethod(lambda cls: True)), \
             mock.patch.object(local, "can_run", classmethod(lambda cls: True)), \
-            mock.patch.object(kokoro.DOWNLOAD, "error", error):
+            mock.patch.object(kokoro.DOWNLOAD, "error", error), \
+            mock.patch(f"{__name__}._optional_languages", lambda: dict(FAKE_LANGUAGES)):
         w = SetupWindow(ctl)
         w.height_limit = lambda: float("inf")  # the whole window in the shot, whatever screen renders it
         w.key_table = _key_table(system)
@@ -2153,6 +2532,8 @@ def _preview(ctl: _FakeController, *, system: str = "pc", tab: str = LISTEN, eng
         w.prepare(engine, dictation)
         if engine is None and dictation is None:
             w._select_tab(tab)
+        if languages:
+            w.open_languages()
         if key:
             w.key_field.setText(key)
         if saving:
@@ -2197,6 +2578,13 @@ def _opened(system: str) -> QWidget:
     QCoreApplication.processEvents()
     return w
 
+
+def _hovered(w: QWidget) -> QWidget:
+    """The window with the cursor over its Languages button."""
+    w.lang_button.hovered = True
+    return w
+
+
 PREVIEWS = {
     # Listen on a PC: no permission step
     "setup.download": lambda: _preview(_FakeController()),
@@ -2235,6 +2623,27 @@ PREVIEWS = {
     "setup.meetings.sound-denied": lambda: _preview(_FakeController(ready=True, sound="denied", meeting_progress=0.42,
                                                                     calls=True, detect_calls=False),
                                                     system="mac", tab=MEETINGS),
+    # Languages: the button in the top right corner on each tab, and the view in each state of Swedish
+    "setup.languages.button-listen": lambda: _preview(_FakeController(**_DONE), system="mac"),
+    "setup.languages.button-dictate-mac": lambda: _preview(_FakeController(**_DONE), system="mac", tab=DICTATE),
+    "setup.languages.button-dictate-pc": lambda: _preview(_FakeController(**_DONE), tab=DICTATE),
+    "setup.languages.button-hover": lambda: _hovered(_preview(_FakeController(**_DONE), system="mac", tab=DICTATE)),
+    "setup.languages.button-meetings": lambda: _preview(_FakeController(**_DONE, sound="granted"), system="mac",
+                                                        tab=MEETINGS),
+    "setup.languages.absent-mac": lambda: _preview(_FakeController(**_DONE), system="mac", languages=True),
+    "setup.languages.absent-pc": lambda: _preview(_FakeController(**_DONE), languages=True),
+    "setup.languages.downloading": lambda: _preview(_FakeController(**_DONE, swedish="downloading", swedish_fraction=0.4),
+                                                    system="mac", languages=True),
+    "setup.languages.ready-mac": lambda: _preview(_FakeController(**_DONE, swedish="ready"), system="mac", languages=True),
+    "setup.languages.ready-pc": lambda: _preview(_FakeController(**_DONE, swedish="ready"), languages=True),
+    "setup.languages.downloading-pc": lambda: _preview(_FakeController(**_DONE, swedish="downloading", swedish_fraction=0.4),
+                                                       languages=True),
+    "setup.languages.error-pc": lambda: _preview(_FakeController(**_DONE, swedish="error",
+                                                                 swedish_error="The download stopped. Check your connection."),
+                                                 languages=True),
+    "setup.languages.error": lambda: _preview(_FakeController(**_DONE, swedish="error",
+                                                              swedish_error="The download stopped. Check your connection."),
+                                              system="mac", languages=True),
     # Dictate on a PC: no Globe key row, the PC's key names
     "setup.pc.dictate": lambda: _preview(_FakeController(ready=True, mic="undetermined", hotkey="right_control"),
                                          tab=DICTATE),

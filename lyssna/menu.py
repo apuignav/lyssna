@@ -21,6 +21,7 @@ MEETING_HEADER = "Meeting"
 MEETINGS_TITLE = "Meetings…"
 DETECT_CALLS_TITLE = "Ask to Record Calls"  # Settings: offer to record when a call app uses the microphone
 HIDE_INDICATOR_TITLE = "Hide Pill During Meetings"  # Settings: the meeting capsule tucks into the edge ([meeting] hide_indicator)
+LANGUAGES_TITLE = "Supported Languages…"  # the row under Theme: opens Setup on its Languages page
 RECORDING_MARK = "●"  # beside the menu bar icon while a meeting records, before its running time
 # The Theme submenu's rows, one per ui.layout.tokens.THEMES entry, in this order.
 THEME_TITLE = "Theme"

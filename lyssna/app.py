@@ -125,13 +125,13 @@ class LyssnaApp:
             mp.actions = {
                 "toggle": self.ctl.toggle_pause, "stop": self.ctl.stop, "back": self.ctl.prev,
                 "forward": self.ctl.next, "set_speed": self.ctl.set_speed, "seek_to": self.ctl.seek_to,
-                "layout": self.ctl.save_player_layout, "set_voice": self.ctl.set_voice,
+                "layout": self.ctl.save_player_layout, "set_voice": self.ctl.set_reading_voice,
                 "dictate": lambda: self.ctl.dictation_start(hands_free=True), "dictate_stop": self.ctl.dictation_stop,
                 "dictate_cancel": self.ctl.dictation_cancel, "dictation_layout": self.ctl.save_dictation_layout,
                 "read_selection": self._speak_from_hotkey, "history": self.show_history,
                 "meeting_start": self.ctl.meeting_start, "meeting_stop": self.ctl.meeting_stop,
             }
-            mp.voices_fn = lambda: (self.ctl.voices(), self.ctl.current_voice())
+            mp.voices_fn = self.ctl.reading_voices  # the Swedish voices while Swedish is read
             mp.layout = self.ctl.player_layout()
             mp.dictation_layout = self.ctl.dictation_layout()
             mp.idle_pill = bool(ui_cfg.get("idle_pill", True))
@@ -173,6 +173,9 @@ class LyssnaApp:
         self.setup_window = None
         self.tray.on_setup = self.show_setup
         self.tray.on_setup_dictation = lambda engine: self.show_setup(dictation=engine)
+        # Setup's Languages view: the menu's Languages… and the button on the controller's offer
+        self.tray.on_languages = lambda: self.show_languages()
+        self.ctl.open_languages = lambda: on_main(self.show_languages)
         # One window for dictations, meetings and the dictionary (ui/library_window.py)
         self.library_window = None
         self.tray.on_history = self.show_dictations
@@ -237,6 +240,7 @@ class LyssnaApp:
             log.warning("the keyboard or mouse hook did not start")
             self.tray.show_permission_warning()
         self.ctl.warm_dictation()  # gets the microphone ready if access was already granted
+        self.ctl.warm_swedish_voice()  # with Swedish added: its voice loads in the background
         self.ctl.resume_meetings()  # the transcripts of meetings the last run left unfinished
         self.ctl.start_call_watch()  # offers to record a call when a call app uses the microphone
 
@@ -402,6 +406,11 @@ class LyssnaApp:
             self.setup_window.on_change = self.tray._refresh_checks
         self.setup_window.show(engine, dictation)
 
+    def show_languages(self) -> None:
+        """Setup, brought forward on its Languages view."""
+        self.show_setup()
+        self.setup_window.open_languages()
+
     def relaunch(self) -> None:
         """Shut down (letting go of the single-copy lock and the control channel), start a fresh
         copy, then quit. From source there is no program to start again, so it only quits."""
@@ -510,11 +519,16 @@ class LyssnaApp:
         sound and call watch (the built app's smoke test reads this; with "probe":
         "computer_sound" it also records the computer's sound for half a second). With "show":
         "setup" it also opens the setup window, which is how a second launch brings this copy
-        forward; "shown" in the reply says it did (the legacy Mac app does not)."""
+        forward; "shown" in the reply says it did (the legacy Mac app does not). With "probe":
+        "languages" it also checks the Swedish add-on's code (lyssna.language_check)."""
         reply: dict = {"ok": True}
         if req.get("show") == "setup":
             on_main(self.show_setup)
             reply["shown"] = "setup"
+        if req.get("probe") == "languages":
+            from .language_check import check
+
+            reply["languages"] = check()
 
         def frame(panel):
             if panel is None or not panel.visible():

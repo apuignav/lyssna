@@ -151,7 +151,7 @@ def test_top_level_menu_when_idle(tray):
         f"Transcription: On this {d} (Parakeet)",
         cleanup, f"Speech stays on this {d}", "---",
         MEETING_HEADER, "Start Meeting", "Meetings…", "---",
-        "Theme: Classic", "Settings", "Setup…", "About Lyssna", "---",
+        "Theme: Classic", "Supported Languages…", "Settings", "Setup…", "About Lyssna", "---",
         "Quit Lyssna",
     ]
 
@@ -260,6 +260,42 @@ def test_settings_menu(tray):
     keys = rows(tray.key_menu)
     assert "---" not in keys and not any(k.startswith("Remove") for k in keys)  # no key stored
     assert "Cartesia Sonic…" in keys
+
+
+def test_supported_languages_sits_under_theme_and_opens_setup_on_languages(tray):
+    top = rows(tray.menu)
+    assert top[top.index("Supported Languages…") - 1].startswith("Theme: ")
+    assert tray.item_languages.menu() is None  # a plain row, no submenu
+    assert not any("Languages" in r for r in rows(tray.settings_menu))
+    opened = []
+    tray.on_languages = lambda: opened.append(True)
+    tray.item_languages.trigger()
+    assert opened == [True]
+
+
+def test_voice_row_names_the_swedish_voice_while_swedish_is_read(tray, monkeypatch):
+    monkeypatch.setattr(tray.ctl, "reading_voices", lambda: ([("F1", "Saga · SE"), ("M1", "Erik · SE")], "M1"))
+    assert tray._voice_title() == "Voice: Erik"
+    monkeypatch.setattr(tray.ctl, "reading_voices", lambda: (tray.ctl.voices(), tray.ctl.current_voice()))
+    assert tray._voice_title() == "Voice: Heart"
+
+
+def test_swedish_voices_show_under_their_header_only_while_swedish_is_added(tray, monkeypatch):
+    assert "Swedish" not in rows(tray.voice_menu)
+    picked = []
+    monkeypatch.setattr(tray.ctl, "swedish_voices", lambda: [("F1", "Saga · SE"), ("M1", "Erik · SE")],
+                        raising=False)
+    monkeypatch.setattr(tray.ctl, "swedish_voice", lambda: "F1", raising=False)
+    monkeypatch.setattr(tray.ctl, "set_swedish_voice", picked.append, raising=False)
+    tray._refresh_checks()
+    r = rows(tray.voice_menu)
+    assert r[-3:] == ["Swedish", "Saga · SE", "Erik · SE"]
+    assert tray.swedish_items["F1"].isChecked() and not tray.swedish_items["M1"].isChecked()
+    tray.swedish_items["M1"].trigger()
+    assert picked == ["M1"]
+    monkeypatch.setattr(tray.ctl, "swedish_voices", lambda: [], raising=False)
+    tray._refresh_checks()
+    assert "Swedish" not in rows(tray.voice_menu)
 
 
 def test_ask_to_record_calls_shows_where_the_computer_can_tell_and_is_persisted(make_tray, monkeypatch):
